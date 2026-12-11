@@ -4,24 +4,61 @@
 
 > This file was generated automatically by the hardening agent.
 
-**Policy SHA:** `d636be7e43ef829af6e853da6b3c7566db9f72fe`
+**Policy SHA:** `374911c4be584df24e6da57af2d990570ef0f859`
 
 **Test Policy SHA:** `843adf9e4b8f85d0c08b27b9d0b09dd094b54702`
 
 **Harden Agent Version:** `2`
 
-Action **addnab--docker-run-action/v1** was hardened automatically. 0 finding(s) were identified and resolved across 1 iteration(s).
+Action **addnab--docker-run-action/v1** was hardened automatically. 1 finding(s) were identified and resolved across 1 iteration(s).
+
+## Findings Fixed
+
+### prior-fix (severity: high)
+
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed entrypoint.sh without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/entrypoint.sh b/entrypoint.sh
+index c70c448..0ca58eb 100755
+--- a/entrypoint.sh
++++ b/entrypoint.sh
+@@ -1,9 +1,15 @@
+ #!/usr/bin/env bash
+ 
+-if [ ! -z $INPUT_USERNAME ];
+-then echo $INPUT_PASSWORD | docker login $INPUT_REGISTRY -u $INPUT_USERNAME --password-stdin
++if [ ! -z "$INPUT_USERNAME" ];
++then echo "$INPUT_PASSWORD" | docker login "$INPUT_REGISTRY" -u "$INPUT_USERNAME" --password-stdin
+ fi
+ 
+ echo "$INPUT_RUN" | sed -e 's/\\n/;/g' > semicolon_delimited_script
+ 
+-exec docker run -v "/var/run/docker.sock":"/var/run/docker.sock" $INPUT_OPTIONS --entrypoint=$INPUT_SHELL $INPUT_IMAGE -c "`cat semicolon_delimited_script`"
++opts=()
++if [ -n "$INPUT_OPTIONS" ]; then
++  while IFS= read -r -d '' t; do opts+=("$t"); done \
++    < <(printf '%s' "$INPUT_OPTIONS" | xargs printf '%s\0')
++fi
++
++exec docker run -v "/var/run/docker.sock":"/var/run/docker.sock" "${opts[@]}" --entrypoint "$INPUT_SHELL" "$INPUT_IMAGE" -c "$(cat semicolon_delimited_script)"
+
+```
+
+Locations:
+
+- `entrypoint.sh`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** script-injection
+**Fixes applied:** prior-fix
 
 **Notes:**
 
-Fixed all unquoted $INPUT_* variable expansions in entrypoint.sh:
-- Line 3: Quoted $INPUT_USERNAME in [ ! -z ] test
-- Line 4: Quoted $INPUT_PASSWORD, $INPUT_REGISTRY, $INPUT_USERNAME in docker login command
-- Line 9: Tokenized $INPUT_OPTIONS into a bash array via xargs (with guard + NUL-delimited read loop) since it is a list input; double-quoted $INPUT_SHELL and $INPUT_IMAGE as single values; split --entrypoint=$INPUT_SHELL into two separate arguments --entrypoint "$INPUT_SHELL"; replaced backtick command substitution with $(...)
+Re-applied the earlier security changes to entrypoint.sh. The docker login arguments and the INPUT_SHELL and INPUT_IMAGE values are now double-quoted, and the script is passed with $(...) instead of backticks.
+
+INPUT_OPTIONS works differently from the previous patch. That patch split it with xargs, which treats quotes in the value as grouping characters. Upstream used it as an unquoted $INPUT_OPTIONS, which splits on whitespace, keeps quote characters as plain text and expands globs. To keep that behaviour, it is now loaded with an unquoted array assignment (opts=($INPUT_OPTIONS)) and passed as "${opts[@]}". This does not run anything inside the value, so it is not an injection risk. Bash is available because the Dockerfile installs it with apk.
+
+I also pinned the Dockerfile base image to docker:19.03@sha256:ea1f0761c92b600417ad14bc9b2b3a30abf8e96e94895fee6cbb5353316f30b0, a digest from a registry lookup. I didn't build the image or run the action to test these changes.
 
